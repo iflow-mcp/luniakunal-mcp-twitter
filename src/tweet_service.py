@@ -1,12 +1,15 @@
 from mcp.server.fastmcp import FastMCP
 import json
 from twikit import Client
+from twikit.errors import TooManyRequests
 from typing import List, Dict, Optional
 from pathlib import Path
 import twikit
 import logging
 import asyncio
 import os
+import time
+import datetime
 
 
 logger = logging.getLogger(__name__)
@@ -14,7 +17,7 @@ logger = logging.getLogger(__name__)
 USERNAME = os.getenv('TWITTER_USERNAME')
 EMAIL = os.getenv('TWITTER_EMAIL')
 PASSWORD = os.getenv('TWITTER_PASSWORD')
-COOKIES_PATH = Path.home() / 'E:\\Agents\\mcp-twitter\\cookies.json'
+COOKIES_PATH = Path.home() / '.mcp-twitter-cookies.json'
 mcp = FastMCP("twitter-mcp")
 
 async def get_twitter_client() -> twikit.Client:
@@ -68,7 +71,7 @@ async def get_user_tweets(username: str, tweet_type: str = 'Tweets', count: int 
         )
 
         tweet_data = [get_tweet_data(tweet) for tweet in tweets]
-        return tweet_data
+        return json.dumps(tweet_data, ensure_ascii=False, indent=2)
     except Exception as e:
         logger.error(f"Failed to get user tweets: {e}")
         return f"Failed to get user tweets: {e}"
@@ -108,10 +111,11 @@ async def get_replies(tweet_id: str, count: int) -> list:
                 if len(result) == 1:
                     break
             except TooManyRequests as e:
-                # rate_limit_reset = datetime.fromtimestamp(e.rate_limit_reset)
-                print(f"[DEBUG] Rate limit exceeded. Resetting at {datetime.now()}")
-                # wait_time = (rate_limit_reset - datetime.now()).total_seconds()
-                time.sleep(15)
+                rate_limit_reset = datetime.datetime.fromtimestamp(e.rate_limit_reset)
+                print(f"[DEBUG] Rate limit exceeded. Resetting at {rate_limit_reset}")
+                wait_time = (rate_limit_reset - datetime.datetime.now()).total_seconds()
+                if wait_time > 0:
+                    time.sleep(wait_time)
                 continue
 
             if not hasattr(result, '_Result__results') or not result._Result__results:
@@ -226,7 +230,31 @@ def get_tweet_data(tweet) -> Dict:
         return {'error': str(e)}
 
 
+def convert_tweets_to_markdown(tweets: List) -> str:
+    """Convert list of tweets to markdown format."""
+    if not tweets:
+        return "No tweets found."
+
+    markdown_lines = []
+    for tweet in tweets:
+        data = get_tweet_data(tweet)
+        markdown_lines.append(f"### @{data.get('username', 'unknown')}")
+        markdown_lines.append(f"**ID:** {data.get('id', 'N/A')}")
+        markdown_lines.append(f"**Posted:** {data.get('created_at', 'N/A')}")
+        markdown_lines.append(f"**Likes:** {data.get('likes', 0)} | **Replies:** {data.get('replies', 0)} | **Retweets:** {data.get('retweets', 0)}")
+        markdown_lines.append("")
+        markdown_lines.append(f"{data.get('text', '')}")
+        markdown_lines.append("---")
+        markdown_lines.append("")
+
+    return "\n".join(markdown_lines)
+
+
+def main():
+    """Main entry point for the MCP server."""
+    mcp.run()
+
 
 if __name__ == "__main__":
     # Initialize and run the server
-    mcp.run()
+    main()
